@@ -1,0 +1,9 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /live_generation/{site} {
+      allow get: if site in ['site_8023', 'site_8024'];
+    }
+  }
+}

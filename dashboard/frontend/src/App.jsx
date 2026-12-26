@@ -5,6 +5,7 @@ import OverviewCards from './components/OverviewCards'
 import MonthlyTrend from './components/MonthlyTrend'
 import AnnualAnalysis from './components/AnnualAnalysis'
 import AnomalyDetection from './components/AnomalyDetection'
+import LiveOverview from './components/LiveOverview'
 
 const TABS = [
   { id: 'overview', label: '개요' },
@@ -16,27 +17,6 @@ const TABS = [
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview')
   const { data, loading, error } = useData()
-
-  if (loading) return (
-    <div className="min-h-screen bg-gray-900 flex items-center justify-center">
-      <div className="text-center">
-        <div className="text-4xl mb-4">☀️</div>
-        <p className="text-gray-300">데이터 로딩 중...</p>
-      </div>
-    </div>
-  )
-
-  if (error) return (
-    <div className="min-h-screen bg-gray-900 flex items-center justify-center px-4">
-      <div className="text-center space-y-2">
-        <p className="text-red-400">데이터를 불러올 수 없습니다</p>
-        <p className="text-gray-500 text-sm">{error}</p>
-        <p className="text-gray-500 text-sm mt-3">
-          <code className="bg-gray-800 px-2 py-1 rounded text-xs">python scripts/build_data.py</code> 를 먼저 실행하세요.
-        </p>
-      </div>
-    </div>
-  )
 
   return (
     <div className="min-h-screen bg-gray-900 text-gray-100">
@@ -68,10 +48,13 @@ export default function App() {
       </nav>
 
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
-        {activeTab === 'overview' && <OverviewCards data={data} />}
-        {activeTab === 'monthly' && <MonthlyTrend data={data} />}
-        {activeTab === 'annual' && <AnnualAnalysis data={data} />}
-        {activeTab === 'anomaly' && <AnomalyDetection data={data} />}
+        {activeTab === 'overview' && <LiveOverview />}
+        {loading && <p role="status" className="text-sm text-gray-400">일별 발전량을 불러오는 중입니다.</p>}
+        {error && <p role="alert" className="text-sm text-red-400">일별 발전량을 불러올 수 없습니다.</p>}
+        {!loading && !error && activeTab === 'overview' && <OverviewCards data={data} />}
+        {!loading && !error && activeTab === 'monthly' && <MonthlyTrend data={data} />}
+        {!loading && !error && activeTab === 'annual' && <AnnualAnalysis data={data} />}
+        {!loading && !error && activeTab === 'anomaly' && <AnomalyDetection data={data} />}
       </main>
     </div>
   )

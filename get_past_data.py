@@ -88,11 +88,12 @@ def _safe_screenshot(page, path: str, timeout: int = 5000) -> None:
         print(f"[스크린샷 실패] {path}: {e}", flush=True)
 
 
-def _login(page) -> None:
+def _login(page, *, diagnostics: bool = True) -> None:
     print("[1] 로그인 페이지 이동 중...", flush=True)
     page.goto("https://hs3.hyundai-es.co.kr/#/login", wait_until="domcontentloaded")
     page.wait_for_selector(XPATH_LOGIN_ID, timeout=30000)
-    _safe_screenshot(page, "/tmp/debug_01_page_loaded.png")
+    if diagnostics:
+        _safe_screenshot(page, "/tmp/debug_01_page_loaded.png")
 
     # v-overlay 다이얼로그 닫기 시도 (공지사항 등 상시 팝업)
     if page.locator('.v-overlay--active').count() > 0:
@@ -108,7 +109,8 @@ def _login(page) -> None:
                 print("[오버레이] ESC로 닫힘", flush=True)
             except Exception:
                 print("[오버레이] 닫기 실패 — 계속 진행", flush=True)
-        _safe_screenshot(page, "/tmp/debug_02_overlay_dismissed.png")
+        if diagnostics:
+            _safe_screenshot(page, "/tmp/debug_02_overlay_dismissed.png")
 
     print("[2] 아이디/비밀번호 입력 (keyboard.type)", flush=True)
     # fill()은 Vue 반응형 모델을 갱신하지 못할 수 있어 keyboard.type() 사용
@@ -116,7 +118,6 @@ def _login(page) -> None:
     page.keyboard.type(os.environ["HES_USERNAME"])
     page.click(f'xpath={XPATH_LOGIN_PW}', force=True)
     page.keyboard.type(os.environ["HES_PASSWORD"])
-    _safe_screenshot(page, "/tmp/debug_03_form_filled.png")
 
     print("[3] 로그인 버튼 클릭", flush=True)
     # 텍스트 기반 선택자 우선 시도 → 실패 시 절대 XPath 폴백
@@ -139,7 +140,6 @@ def _login(page) -> None:
         page.click(CSS_LOGIN_BTN)
         print("[3] CSS 선택자 버튼 클릭 성공", flush=True)
 
-    _safe_screenshot(page, "/tmp/debug_04_after_login_click.png")
 
     # URL 변경 또는 로그인 입력창 소멸 중 먼저 충족되는 조건 대기.
     # 로그인 직후 공지사항 등 새로운 오버레이가 떠서 내비게이션을 막는 경우가
@@ -166,7 +166,7 @@ def _login(page) -> None:
 
     if login_succeeded:
         print(f"[4] 로그인 완료 → {page.url}", flush=True)
-    else:
+    elif diagnostics:
         _safe_screenshot(page, "/tmp/debug_05_login_timeout.png")
         # 오류 메시지 및 화면 텍스트 캡처 (스크린샷 다운로드 없이도 원인 파악 가능하도록)
         err_texts = page.locator('.v-messages__message, .error--text, [role="alert"]').all_inner_texts()
@@ -178,6 +178,7 @@ def _login(page) -> None:
             print(f"[디버그] 타임아웃 시 화면 텍스트: {body_text!r}", flush=True)
         except Exception:
             pass
+    if not login_succeeded:
         raise last_err
 
 
