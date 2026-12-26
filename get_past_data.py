@@ -2,7 +2,7 @@ import os
 import re
 from datetime import date
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 SITES = {
     "M0823": "site_8023",  # 호란
@@ -14,9 +14,7 @@ XPATH_LOGIN_PW = '//*[@id="input-28"]'
 # 절대 XPath 백업 — 텍스트 기반 선택자를 우선 시도
 XPATH_LOGIN_BTN = '/html/body/div/div/div[1]/main/div/div[2]/main/div/div/div[2]/div[5]/div/button/span'
 CSS_LOGIN_BTN = "button.v-btn--contained, button[type='submit']"
-XPATH_DATE_INPUT = '/html/body/div/div[1]/div[1]/main/div/div[2]/div/div[3]/div/div[2]/div/div/div/div/div[1]/div[2]/div[3]/div[2]/div/div/div[2]/div/div/input'
-XPATH_MONTHLY_TAB = '//*[@id="app"]/div[1]/div[1]/main/div/div[2]/div/div[3]/div/div[2]/div/div/div/div/div[1]/div[2]/div[1]/div/div/div[2]/div/div[3]'
-XPATH_EXCEL_BTN = '//*[@id="app"]/div[1]/div[1]/main/div/div[2]/div/div[3]/div/div[2]/div/div/div/div/div[1]/div[2]/div[3]/button[1]'
+CSS_DATE_INPUT = 'main input[readonly][aria-haspopup="true"]:visible'
 # 달력은 body로 텔레포트되지 않고 페이지 안에 인라인으로 렌더링된다(Vuetify
 # v-date-picker 표준 클래스). 절대 XPath 대신 이 클래스들을 사용해 위치 변화에
 # 영향받지 않도록 한다.
@@ -24,8 +22,6 @@ CSS_CAL_HEADER_VALUE = '.v-date-picker-header__value button'
 CSS_CAL_PREV_BTN = '.v-date-picker-header__left'
 CSS_CAL_NEXT_BTN = '.v-date-picker-header__right'
 CSS_CAL_DAY_BTN = '.v-date-picker-table--date button:not([disabled])'
-XPATH_DATE_DISPLAY = '/html/body/div/div[1]/div[1]/main/div/div[2]/div/div[3]/div/div[2]/div/div/div/div/div[1]/div[2]/div[3]/div[2]/div/div/div[2]/div'
-XPATH_SEARCH_BTN = '/html/body/div/div[1]/div[1]/main/div/div[2]/div/div[3]/div/div[2]/div/div/div/div/div[1]/div[2]/div[3]/button[2]'
 
 BASE_DIR = Path(__file__).parent / "past_data"
 
@@ -185,18 +181,39 @@ def _login(page) -> None:
         raise last_err
 
 
-def _select_date_in_picker(page, year: int, month: int) -> None:
+def _open_date_picker(page, date_input) -> None:
+    for _ in range(5):
+        try:
+            date_input.click(timeout=4000)
+            return
+        except PlaywrightTimeoutError:
+            dialogs = page.locator('.v-dialog__content--active')
+            # Vuetify의 모달 표시 순서는 DOM 순서가 아닌 z-index로 결정된다.
+            layers = dialogs.evaluate_all('(items) => items.map(el => Number(getComputedStyle(el).zIndex))')
+            if not layers:
+                raise
+            top_dialog = dialogs.nth(max(range(len(layers)), key=layers.__getitem__))
+            dismiss = top_dialog.get_by_role('button', name=re.compile(r'^(닫기|다음에 변경하기)$'))
+            if not dismiss.is_visible():
+                raise
+            print('    [날짜] 날짜 입력을 가리는 안내창 닫기', flush=True)
+            dismiss.click(timeout=5000)
+    date_input.click(timeout=5000)
+
+
+def _select_date_in_picker(page, date_input, year: int, month: int) -> None:
     print(f"    [날짜] 피커 열기 ({year}-{month:02d})", flush=True)
-    page.click(f'xpath={XPATH_DATE_INPUT}')
+    picker = page.locator('.v-picker--date:visible')
+    header_loc = picker.locator(f'{CSS_CAL_HEADER_VALUE}:visible')
     try:
-        page.wait_for_selector(CSS_CAL_HEADER_VALUE, timeout=15000)
-    except Exception:
+        _open_date_picker(page, date_input)
+        header_loc.wait_for(timeout=15000)
+    except PlaywrightTimeoutError:
         _safe_screenshot(page, "/tmp/debug_calendar_timeout.png")
         raise
 
-    header_loc = page.locator(CSS_CAL_HEADER_VALUE).first
-    prev_loc = page.locator(CSS_CAL_PREV_BTN).first
-    next_loc = page.locator(CSS_CAL_NEXT_BTN).first
+    prev_loc = picker.locator(CSS_CAL_PREV_BTN)
+    next_loc = picker.locator(CSS_CAL_NEXT_BTN)
 
     target = year * 12 + month
     for _ in range(36):
@@ -223,8 +240,8 @@ def _select_date_in_picker(page, year: int, month: int) -> None:
                 break
 
     print(f"    [날짜] 날짜 클릭 → 팝업 닫기", flush=True)
-    page.locator(CSS_CAL_DAY_BTN).first.click()
-    page.wait_for_timeout(500)
+    picker.locator(CSS_CAL_DAY_BTN).first.click()
+    header_loc.wait_for(state='hidden', timeout=15000)
 
 
 def _download_month(page, site_id: str, year: int, month: int, save_dir: Path, force: bool = False) -> None:
@@ -236,19 +253,19 @@ def _download_month(page, site_id: str, year: int, month: int, save_dir: Path, f
     slug = f"{site_id}_{year}{month:02d}"
     print(f"  [다운로드] {site_id} {year}-{month:02d} 페이지 이동 중...", flush=True)
     page.goto(f"https://hs3.hyundai-es.co.kr/#/siteWork?site_id={site_id}")
-    page.wait_for_selector(f'xpath={XPATH_DATE_INPUT}', timeout=15000)
+    date_input = page.locator(CSS_DATE_INPUT)
+    date_input.wait_for(timeout=15000)
     print(f"  [다운로드] 페이지 로드 완료", flush=True)
     _safe_screenshot(page, f"/tmp/debug_{slug}_a_loaded.png")
 
-    _select_date_in_picker(page, year, month)
+    _select_date_in_picker(page, date_input, year, month)
     _safe_screenshot(page, f"/tmp/debug_{slug}_b_date_selected.png")
 
-    display_text = page.locator(f'xpath={XPATH_DATE_INPUT}').input_value().strip()
+    display_text = date_input.input_value().strip()
     print(f"  [확인] 날짜 표시값: {display_text!r}", flush=True)
     if not _date_display_matches(display_text, year, month):
-        print(f"  [스킵] 날짜 불일치 ({year}-{month:02d} 기대, 실제: {display_text!r})", flush=True)
         _safe_screenshot(page, f"/tmp/debug_{slug}_SKIP_date_mismatch.png")
-        return
+        raise RuntimeError(f"{site_id}: 날짜 불일치 ({year}-{month:02d} 기대, 실제: {display_text!r})")
 
     print(f"  [다운로드] 날짜 확인 완료 → 조회 버튼 클릭 (데이터 응답 대기 중...)", flush=True)
     # 검색 버튼 클릭 후 첫 번째 데이터 응답 대기
@@ -257,7 +274,7 @@ def _download_month(page, site_id: str, year: int, month: int, save_dir: Path, f
             lambda r: r.request.resource_type in ("xhr", "fetch") and r.status == 200,
             timeout=15000
         ):
-            page.click(f'xpath={XPATH_SEARCH_BTN}')
+            page.get_by_role('button', name='조회', exact=True).click()
     except Exception as e:
         # 버튼은 이미 클릭됨 — XHR 캡처 실패만 경고 (재클릭 없이 계속)
         print(f"  [경고] 검색 XHR 응답 캡처 실패: {e} (계속 진행)", flush=True)
@@ -269,7 +286,7 @@ def _download_month(page, site_id: str, year: int, month: int, save_dir: Path, f
     _safe_screenshot(page, f"/tmp/debug_{slug}_c_after_search.png")
     print(f"  [다운로드] 데이터 갱신 완료 → 월간 탭 클릭", flush=True)
 
-    page.click(f'xpath={XPATH_MONTHLY_TAB}')
+    page.get_by_role('tab', name='월 발전량', exact=True).click()
     try:
         page.wait_for_load_state("networkidle", timeout=8000)
     except Exception:
@@ -277,7 +294,7 @@ def _download_month(page, site_id: str, year: int, month: int, save_dir: Path, f
     _safe_screenshot(page, f"/tmp/debug_{slug}_d_monthly_tab.png")
     print(f"  [다운로드] 엑셀 다운로드 시작...", flush=True)
     with page.expect_download(timeout=30000) as dl_info:
-        page.click(f'xpath={XPATH_EXCEL_BTN}')
+        page.get_by_role('button', name='엑셀 다운로드', exact=True).click()
     dl_info.value.save_as(str(save_path))
     print(f"  [완료] 저장: {save_path.name}", flush=True)
 
@@ -286,6 +303,8 @@ def get_past_excel(
     start: tuple[int, int] | None = None,
     end: tuple[int, int] | None = None,
     force: bool = False,
+    *,
+    output_dir: Path = BASE_DIR,
 ) -> None:
     today = date.today()
     if end is None:
@@ -311,7 +330,7 @@ def get_past_excel(
             raise
 
         for site_id, folder in SITES.items():
-            save_dir = BASE_DIR / folder
+            save_dir = output_dir / folder
             save_dir.mkdir(parents=True, exist_ok=True)
             print(f"\n--- {site_id} ({folder}) ---", flush=True)
             for year, month in months:

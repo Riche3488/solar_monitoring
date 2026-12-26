@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """
-당월 xlsx 파일을 재다운로드한다.
-기존 파일을 삭제하고 get_past_data.get_past_excel() 로 재취득.
-daily_update.yml 에서 호출된다.
+당월 xlsx를 임시 디렉터리에 다운로드하고, 모든 발전소 파일을 검증한 뒤 교체한다.
 """
 import re
 import sys
@@ -10,9 +8,10 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from get_past_data import get_past_excel, BASE_DIR
+from get_past_data import BASE_DIR, SITES, get_past_excel
 
 
 def _col_to_idx(col: str) -> int:
@@ -87,77 +86,43 @@ def _parse_rows(path: Path, year: int, month: int) -> list[dict]:
         return []
 
 
-def _count_data_rows(path: Path, year: int, month: int) -> int:
-    """xlsx에서 과거 날짜 중 gen/hours 값이 있는 행 수를 반환. 파싱 오류 시 -1."""
-    rows = _parse_rows(path, year, month)
-    if not rows and not path.exists():
-        return -1
-    return sum(1 for r in rows if r["gen"] is not None or r["hours"] is not None)
-
-
 def main() -> None:
     today = date.today()
     year, month = today.year, today.month
+    filename = f"{year}-{month:02d}-01.xlsx"
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 당월 파일 삭제 전 백업 보관
-    backups: dict[str, bytes] = {}
-    for folder in ["site_8023", "site_8024"]:
-        xlsx = BASE_DIR / folder / f"{year}-{month:02d}-01.xlsx"
-        if xlsx.exists():
-            backups[folder] = xlsx.read_bytes()
-            xlsx.unlink()
-            print(f"Removed stale file: {xlsx.name} (백업 보관)")
+    for attempt in (1, 2):
+        print(f"Downloading {year}-{month:02d} for all sites (attempt {attempt}/2)...", flush=True)
+        with TemporaryDirectory(dir=BASE_DIR) as temp_dir:
+            staging = Path(temp_dir)
+            try:
+                get_past_excel(start=(year, month), end=(year, month), output_dir=staging)
+                parsed = {}
+                for folder in SITES.values():
+                    xlsx = staging / folder / filename
+                    if not xlsx.is_file():
+                        raise RuntimeError(f"{folder}: {filename} 다운로드 누락")
+                    rows = _parse_rows(xlsx, year, month)
+                    count = sum(1 for r in rows if r["gen"] is not None or r["hours"] is not None)
+                    nonzero = sum(1 for r in rows if (r["gen"] or 0) > 0 or (r["hours"] or 0) > 0)
+                    print(f"  [검증] {folder}: {count}개 데이터 행 (0 초과: {nonzero}개)", flush=True)
+                    if not count:
+                        raise RuntimeError(f"{folder}: {filename}에 유효한 발전 데이터 없음")
+                    parsed[folder] = rows
+            except Exception as e:
+                if attempt == 2:
+                    raise
+                print(f"  [경고] 다운로드 또는 검증 실패, 재시도: {e}", flush=True)
+                continue
 
-    print(f"Downloading {year}-{month:02d} for all sites...")
-    try:
-        get_past_excel(start=(year, month), end=(year, month))
-        print("Download complete.")
-    except Exception as e:
-        print(f"  [경고] 다운로드 실패: {e}")
-        print("  [재시도] 다운로드 재시도 중...")
-        try:
-            get_past_excel(start=(year, month), end=(year, month))
-            print("Download complete (재시도 성공).")
-        except Exception as e2:
-            print(f"  [오류] 재시도도 실패: {e2}")
-            print("  [복구] 이전 파일로 폴백 후 배포 계속 진행")
-
-    # 다운로드된 파일 검증 — 빈 파일이면 이전 파일 복원
-    failed = False
-    parsed: dict[str, list] = {}
-    for folder in ["site_8023", "site_8024"]:
-        xlsx = BASE_DIR / folder / f"{year}-{month:02d}-01.xlsx"
-        if not xlsx.exists():
-            print(f"  [경고] {folder}: 파일이 다운로드되지 않음")
-            if folder in backups:
-                xlsx.write_bytes(backups[folder])
-                print(f"  [복구] {folder}: 이전 파일 복원 완료 (배포 계속)")
-            else:
-                print(f"  [오류] {folder}: 백업 없음 → 배포 중단")
-                failed = True
-            continue
-
-        rows = _parse_rows(xlsx, year, month)
-        parsed[folder] = rows
-        count = sum(1 for r in rows if r["gen"] is not None or r["hours"] is not None)
-        nonzero = sum(1 for r in rows if (r["gen"] or 0) > 0 or (r["hours"] or 0) > 0)
-        print(f"  [검증] {folder}: {count}개 데이터 행 (0 초과: {nonzero}개)", flush=True)
-        if count == 0:
-            print(f"  [경고] {folder}: 유효 데이터 없음 — 이전 파일 복원")
-            if folder in backups:
-                xlsx.write_bytes(backups[folder])
-                print(f"  [복구] {folder}: 이전 파일 복원 완료 (배포 계속)")
-            else:
-                xlsx.unlink()
-                print(f"  [오류] {folder}: 백업 없음 → 빈 파일 삭제, 배포 중단")
-                failed = True
-
-    # 최근 5일 기준: 한 사이트만 모두 0이면 포털 데이터 이상 경고
-    _check_recent_zeros(parsed, year, month, today)
-
-    if failed:
-        print("\n[오류] 다운로드 검증 실패 — 복구 불가, 배포 중단")
-        sys.exit(1)
+            _check_recent_zeros(parsed, year, month, today)
+            for folder in SITES.values():
+                target = BASE_DIR / folder / filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (staging / folder / filename).replace(target)
+            print("Download complete.", flush=True)
+            return
 
 
 def _check_recent_zeros(parsed: dict, year: int, month: int, today: date) -> None:
