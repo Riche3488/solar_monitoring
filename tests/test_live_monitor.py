@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from unittest import TestCase
 from unittest.mock import patch
+from playwright.sync_api import sync_playwright
 
 from scripts import live_monitor
 
@@ -43,3 +44,18 @@ class LiveMonitorTest(TestCase):
         self.assertEqual(reading, {"name": "인버터 1", "powerKw": 0.0, "state": "STOP"})
         with self.assertRaises(ValueError):
             live_monitor.parse_inverter("인버터 1\nHPC-050HL-U1-OU\n-\nSTOP")
+
+    def test_new_site_never_reads_tabs_from_previous_hash_route(self):
+        html = """<main><div role="tab"></div></main><script>
+        const showReading = () => {
+          const kw = location.hash.endsWith('M0823') ? '12.5' : '33.1';
+          document.querySelector('[role=tab]').innerText = `인버터 1\nHPC-050HL-U1-OU\n${kw}KW\nRUN`;
+        };
+        showReading();
+        addEventListener('hashchange', () => setTimeout(showReading, 250));
+        </script>"""
+        with sync_playwright() as playwright, playwright.chromium.launch() as browser:
+            page = browser.new_page()
+            page.route("https://hs3.hyundai-es.co.kr/**", lambda route: route.fulfill(body=html, content_type="text/html; charset=utf-8"))
+            self.assertEqual(live_monitor.collect_site(page, "M0823")[0]["powerKw"], 12.5)
+            self.assertEqual(live_monitor.collect_site(page, "M0824")[0]["powerKw"], 33.1)

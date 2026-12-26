@@ -59,6 +59,8 @@ def parse_inverter(text: str) -> dict:
 
 
 def collect_site(page, site: str) -> list[dict]:
+    # The portal uses hash routes. Load a fresh document so an old site's tabs cannot match the wait.
+    page.goto("about:blank")
     page.goto(f"https://hs3.hyundai-es.co.kr/#/siteWork?site_id={site}", wait_until="domcontentloaded")
     tabs = page.locator("main").get_by_role("tab", name=INVERTER_TAB)
     tabs.first.wait_for()
