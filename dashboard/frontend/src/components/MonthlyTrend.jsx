@@ -4,6 +4,7 @@ import {
   Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts'
 import { getMonthlyTotals, SITE_LABELS, SITE_COLORS, fmt } from '../utils/dataUtils'
+import RatioToggle from './RatioToggle'
 
 const S = SITE_LABELS
 const C = SITE_COLORS
@@ -19,7 +20,7 @@ const METRICS = {
   hours: { key8023: 'avg_hours_8023', key8024: 'avg_hours_8024', unit: '시간', digits: 2, label: '일평균 발전시간', title: '월별 일평균 발전시간 추이' },
 }
 
-export default function MonthlyTrend({ data }) {
+export default function MonthlyTrend({ data, showRatio, setShowRatio }) {
   const [metric, setMetric] = useState('cumulative')
   const [normalized, setNormalized] = useState(false)
   const [viewType, setViewType] = useState('table') // 'chart' | 'table'
@@ -64,6 +65,7 @@ export default function MonthlyTrend({ data }) {
             <button
               key={v.id}
               onClick={() => setViewType(v.id)}
+              aria-pressed={viewType === v.id}
               className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
                 viewType === v.id
                   ? 'bg-blue-600 text-white'
@@ -74,21 +76,16 @@ export default function MonthlyTrend({ data }) {
             </button>
           ))}
         </div>
-        <div className="flex gap-1">
+        <select
+          aria-label="월별 통계 항목"
+          value={metric}
+          onChange={event => setMetric(event.target.value)}
+          className="min-h-9 rounded-md border border-gray-600 bg-gray-800 px-2 text-sm text-gray-100"
+        >
           {Object.entries(METRICS).map(([key, cfg]) => (
-            <button
-              key={key}
-              onClick={() => setMetric(key)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
-                metric === key
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-              }`}
-            >
-              {cfg.label}
-            </button>
+            <option key={key} value={key}>{cfg.label}</option>
           ))}
-        </div>
+        </select>
         {viewType === 'chart' && (
           <label className="flex items-center gap-2 cursor-pointer">
             <input
@@ -104,30 +101,37 @@ export default function MonthlyTrend({ data }) {
 
       {viewType === 'table' ? (
         <div className="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 px-4 py-3">
             <h2 className="font-semibold text-white">
               월별 발전량 요약 ({metricCfg.label})
             </h2>
+            <RatioToggle showRatio={showRatio} setShowRatio={setShowRatio} />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-xs tabular-nums sm:text-sm">
               <thead>
                 <tr className="text-gray-400 text-xs border-b border-gray-700">
-                  <th className="px-5 py-3 text-left">연월</th>
-                  <th className="px-5 py-3 text-right">{S.site_8023} ({metricCfg.unit})</th>
-                  <th className="px-5 py-3 text-right">{S.site_8024} ({metricCfg.unit})</th>
-                  <th className="px-5 py-3 text-right">비율</th>
+                  <th scope="col" className="px-2 py-3 text-left sm:px-4">연월</th>
+                  <th scope="col" className="px-2 py-3 text-right sm:px-4">
+                    {S.site_8023} <span className="block font-normal sm:inline">({metricCfg.unit})</span>
+                  </th>
+                  <th scope="col" className="px-2 py-3 text-right sm:px-4">
+                    {S.site_8024} <span className="block font-normal sm:inline">({metricCfg.unit})</span>
+                  </th>
+                  {showRatio && <th scope="col" className="px-2 py-3 text-right sm:px-4" title="총 발전량 기준 · 호란발전소 ÷ 소미발전소">비율</th>}
                 </tr>
               </thead>
               <tbody>
                 {[...monthly].reverse().map(row => (
                   <tr key={row.key} className="border-b border-gray-700/40 hover:bg-gray-700/30 transition">
-                    <td className="px-5 py-2.5 font-medium text-white whitespace-nowrap">{row.year}년 {row.month}월</td>
-                    <td className="px-5 py-2.5 text-right text-blue-300">{fmt(row[metricCfg.key8023], metricCfg.digits)}</td>
-                    <td className="px-5 py-2.5 text-right text-orange-300">{fmt(row[metricCfg.key8024], metricCfg.digits)}</td>
-                    <td className={`px-5 py-2.5 text-right font-medium ${row.ratio === null ? 'text-gray-500' : Math.abs(row.ratio - 1) > 0.15 ? 'text-red-400' : 'text-green-400'}`}>
-                      {row.ratio !== null ? `${fmt(row.ratio * 100, 1)}%` : '-'}
-                    </td>
+                    <td className="whitespace-nowrap px-2 py-2.5 text-white sm:px-4">{row.year}년 {row.month}월</td>
+                    <td className="px-2 py-2.5 text-right text-blue-300 sm:px-4">{fmt(row[metricCfg.key8023], metricCfg.digits)}</td>
+                    <td className="px-2 py-2.5 text-right text-orange-300 sm:px-4">{fmt(row[metricCfg.key8024], metricCfg.digits)}</td>
+                    {showRatio && (
+                      <td className="px-2 py-2.5 text-right text-gray-300 sm:px-4">
+                        {row.ratio !== null ? `${fmt(row.ratio * 100, 1)}%` : '–'}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

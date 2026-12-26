@@ -17,6 +17,7 @@ KST = timezone(timedelta(hours=9))
 # The Cloud Run task timeout is 100 seconds. Leave room to close the browser before sunset.
 MIN_TIME_BEFORE_SUNSET = timedelta(minutes=2)
 INVERTER_TAB = re.compile(r"^인버터\s+\d+\b")
+DAILY_ENERGY = re.compile(r"^\s*(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?\s*kWh\s*$", re.IGNORECASE)
 
 
 def load_observers(config: str) -> dict[str, Observer]:
@@ -70,7 +71,21 @@ def collect_site(page, site: str) -> list[dict]:
     return readings
 
 
-def publish_latest(client, site_id: str, record: dict) -> None:
+def collect_daily_energy(page) -> float:
+    label = page.get_by_text("일간 누적 발전량", exact=True)
+    value = page.get_by_role("listitem").filter(has=label).locator(".v-list-item__subtitle")
+    # The site renders the unit before the numeric value arrives from the portal.
+    text = value.filter(has_text=DAILY_ENERGY).inner_text(timeout=6000)
+    match = DAILY_ENERGY.fullmatch(text)
+    if not match:
+        raise ValueError("Invalid daily energy reading")
+    energy = float(match[1].replace(",", "") + (match[2] or ""))
+    if not math.isfinite(energy):
+        raise ValueError("Non-finite daily energy reading")
+    return energy
+
+
+def publish_latest(client, site_id: str, update: dict) -> None:
     from google.cloud import firestore
 
     ref = client.collection("live_generation").document(site_id)
@@ -78,9 +93,10 @@ def publish_latest(client, site_id: str, record: dict) -> None:
     @firestore.transactional
     def write(transaction):
         previous = ref.get(transaction=transaction).to_dict() or {}
-        collected_at = previous.get("collectedAt")
-        if not collected_at or collected_at < record["collectedAt"]:
-            transaction.set(ref, record)
+        timestamp = "collectedAt" if "collectedAt" in update else "sunriseAt"
+        previous_timestamp = previous.get(timestamp)
+        if not previous_timestamp or previous_timestamp < update[timestamp]:
+            transaction.set(ref, update, merge=True)
 
     write(client.transaction())
 
@@ -103,23 +119,32 @@ def main() -> None:
     now = datetime.now(KST)
     windows = {site: daylight_window(observer, now) for site, observer in observers.items()}
     active = [site for site, (start, end, _) in windows.items() if start <= now <= end - MIN_TIME_BEFORE_SUNSET]
+
+    from google.cloud import firestore
+
+    client = firestore.Client()
+    # Publish daylight times independently of the portal so the status also works on days with no readings.
+    for site, (start, end, next_start) in windows.items():
+        publish_latest(client, SITES[site], {
+            "sunriseAt": start,
+            "sunsetAt": end,
+            "nextSunriseAt": next_start,
+        })
+
     if not active:
         print("No sites in the daylight collection window.", flush=True)
         return
 
-    from google.cloud import firestore
-
     if secret_project:
         os.environ["HES_USERNAME"] = read_secret(secret_project, "solar-hes-username")
         os.environ["HES_PASSWORD"] = read_secret(secret_project, "solar-hes-password")
-    client = firestore.Client()
     failed = []
     with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
-        page = browser.new_page()
+        page = browser.new_page(timezone_id="Asia/Seoul")
         page.set_default_timeout(15000)
         _login(page, diagnostics=False)
         for site in active:
-            start, end, next_start = windows[site]
+            _, end, _ = windows[site]
             if datetime.now(KST) > end - MIN_TIME_BEFORE_SUNSET:
                 continue
             try:
@@ -131,14 +156,21 @@ def main() -> None:
             now = datetime.now(KST)
             if now >= end:
                 continue
-            publish_latest(client, SITES[site], {
+            record = {
                 "powerKw": round(sum(reading["powerKw"] for reading in readings), 3),
                 "inverters": readings,
                 "collectedAt": now,
-                "sunriseAt": start,
-                "sunsetAt": end,
-                "nextSunriseAt": next_start,
-            })
+            }
+            try:
+                energy = collect_daily_energy(page)
+            except (PlaywrightError, ValueError) as error:
+                print(f"{SITES[site]}: {type(error).__name__} while reading daily energy", flush=True)
+                failed.append(SITES[site])
+            else:
+                energy_at = datetime.now(KST)
+                if energy_at < end:
+                    record.update(todayEnergyKwh=energy, energyCollectedAt=energy_at)
+            publish_latest(client, SITES[site], record)
             print(f"{SITES[site]}: published {len(readings)} inverter readings", flush=True)
 
     if failed:

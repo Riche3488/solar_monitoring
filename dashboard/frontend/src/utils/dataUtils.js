@@ -85,64 +85,14 @@ export function getDailyByDate(data) {
     }))
 }
 
-// KST 기준 표시 대상 날짜: 6시 이후면 오늘, 이전이면 어제
-export function getKSTTargetDate() {
-  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000)
-  if (kst.getUTCHours() < 6) kst.setUTCDate(kst.getUTCDate() - 1)
-  const y = kst.getUTCFullYear()
-  const m = kst.getUTCMonth() + 1
-  const d = kst.getUTCDate()
-  return {
-    year: y, month: m, day: d,
-    dateStr: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
-  }
-}
-
-export function getLatestDay(data, targetDateStr = null) {
-  const byDate = {}
-  for (const d of data) {
-    if (d.generation_kwh === null) continue
-    if (!byDate[d.date]) byDate[d.date] = { date: d.date, year: d.year, month: d.month, day: d.day, site_8023: null, site_8024: null, hours_8023: null, hours_8024: null }
-    byDate[d.date][d.site_id] = d.generation_kwh
-    if (d.generation_hours !== null) {
-      byDate[d.date]['hours_' + d.site_id.replace('site_', '')] = d.generation_hours
-    }
-  }
-  if (targetDateStr && byDate[targetDateStr]) return byDate[targetDateStr]
-  const dates = Object.keys(byDate).sort()
-  return dates.length ? byDate[dates[dates.length - 1]] : null
-}
-
-export function getLastNDays(data, n = 10, maxDateStr = null) {
-  const byDate = {}
-  for (const d of data) {
-    if (d.generation_kwh === null) continue
-    if (maxDateStr && d.date > maxDateStr) continue
-    if (!byDate[d.date]) byDate[d.date] = { date: d.date, year: d.year, month: d.month, day: d.day, site_8023: null, site_8024: null }
-    byDate[d.date][d.site_id] = d.generation_kwh
-  }
-  return Object.values(byDate)
-    .sort((a, b) => a.date.localeCompare(b.date))
+export function getLastNDays(data, n = 10) {
+  return getDailyByDate(data.filter(d => d.generation_kwh !== null))
     .slice(-n)
     .reverse()
-    .map(d => ({
-      ...d,
-      ratio: d.site_8023 !== null && d.site_8024 !== null && d.site_8024 > 0
-        ? d.site_8023 / d.site_8024
-        : null,
-    }))
 }
 
 export function getDaysForMonth(data, year, month) {
   return getDailyByDate(data).filter(d => d.year === year && d.month === month)
-}
-
-export function computeRatioStats(dailyAll) {
-  const valid = dailyAll.filter(d => d.ratio !== null)
-  if (!valid.length) return { mean: 1, std: 0 }
-  const mean = valid.reduce((s, d) => s + d.ratio, 0) / valid.length
-  const std = Math.sqrt(valid.reduce((s, d) => s + (d.ratio - mean) ** 2, 0) / valid.length)
-  return { mean, std }
 }
 
 export function fmt(n, digits = 0) {

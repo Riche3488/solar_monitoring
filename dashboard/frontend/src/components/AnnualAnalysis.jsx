@@ -1,9 +1,10 @@
 import { useState, useMemo } from 'react'
 import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, ResponsiveContainer, Cell, LabelList,
+  Tooltip, Legend, ResponsiveContainer, LabelList,
 } from 'recharts'
 import { getAnnualTotals, getMonthlyTotals, SITE_LABELS, SITE_COLORS, fmt } from '../utils/dataUtils'
+import RatioToggle from './RatioToggle'
 
 const S = SITE_LABELS
 const C = SITE_COLORS
@@ -37,7 +38,7 @@ function HoursBarLabel({ x, y, width, value, index, annualData, yoyKey }) {
   )
 }
 
-export default function AnnualAnalysis({ data }) {
+export default function AnnualAnalysis({ data, showRatio, setShowRatio }) {
   const [sameMonth, setSameMonth] = useState(6)
   const [siteTab, setSiteTab] = useState('site_8023')
   const [sameMonthMetric, setSameMonthMetric] = useState('cumulative')
@@ -50,8 +51,8 @@ export default function AnnualAnalysis({ data }) {
       const prev = annual[i - 1]
       return {
         ...row,
-        yoy8023: prev && prev.avg_hours_8023 > 0 ? ((row.avg_hours_8023 - prev.avg_hours_8023) / prev.avg_hours_8023) * 100 : null,
-        yoy8024: prev && prev.avg_hours_8024 > 0 ? ((row.avg_hours_8024 - prev.avg_hours_8024) / prev.avg_hours_8024) * 100 : null,
+        yoy8023: row.avg_hours_8023 !== null && prev?.avg_hours_8023 > 0 ? ((row.avg_hours_8023 - prev.avg_hours_8023) / prev.avg_hours_8023) * 100 : null,
+        yoy8024: row.avg_hours_8024 !== null && prev?.avg_hours_8024 > 0 ? ((row.avg_hours_8024 - prev.avg_hours_8024) / prev.avg_hours_8024) * 100 : null,
       }
     }), [annual])
 
@@ -62,44 +63,47 @@ export default function AnnualAnalysis({ data }) {
   return (
     <div className="space-y-6">
       <div className="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 px-4 py-3">
           <h2 className="font-semibold text-white">연간 발전량 요약</h2>
+          <RatioToggle showRatio={showRatio} setShowRatio={setShowRatio} />
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-xs tabular-nums sm:text-sm">
             <thead>
               <tr className="text-gray-400 text-xs border-b border-gray-700">
-                <th className="px-5 py-3 text-left">연도</th>
-                <th className="px-5 py-3 text-right">{S.site_8023} (kWh)</th>
-                <th className="px-5 py-3 text-right">일평균 발전시간</th>
-                <th className="px-5 py-3 text-right">전년비 (발전시간)</th>
-                <th className="px-5 py-3 text-right">{S.site_8024} (kWh)</th>
-                <th className="px-5 py-3 text-right">일평균 발전시간</th>
-                <th className="px-5 py-3 text-right">전년비 (발전시간)</th>
-                <th className="px-5 py-3 text-right">비율</th>
-                <th className="px-5 py-3 text-right">데이터</th>
+                <th scope="col" className="px-2 py-3 text-left sm:px-4">연도</th>
+                {Object.entries(S).map(([site, name]) => (
+                  <th key={site} scope="col" className="px-2 py-3 text-right sm:px-4">
+                    {name} <span className="block font-normal sm:inline">(kWh)</span>
+                  </th>
+                ))}
+                {showRatio && <th scope="col" className="px-2 py-3 text-right sm:px-4" title="호란발전소 ÷ 소미발전소">비율</th>}
               </tr>
             </thead>
             <tbody>
               {annualWithYoY.map(row => (
                 <tr key={row.year} className="border-b border-gray-700/40 hover:bg-gray-700/30 transition">
-                  <td className="px-5 py-2.5 font-medium text-white">{row.year}년</td>
-                  <td className="px-5 py-2.5 text-right text-blue-300">{fmt(row.site_8023)}</td>
-                  <td className="px-5 py-2.5 text-right text-gray-300">{row.avg_hours_8023 !== null ? `${fmt(row.avg_hours_8023, 1)}h` : '-'}</td>
-                  <td className={`px-5 py-2.5 text-right font-medium ${row.yoy8023 === null ? 'text-gray-500' : row.yoy8023 >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                    {row.yoy8023 !== null ? `${row.yoy8023 > 0 ? '+' : ''}${fmt(row.yoy8023, 1)}%` : '-'}
+                  <td className="px-2 py-2.5 align-top font-medium text-white sm:px-4">
+                    {row.year}년
+                    <span className="mt-1 block text-xs font-normal text-gray-400">{row.months_count}개월</span>
                   </td>
-                  <td className="px-5 py-2.5 text-right text-orange-300">{fmt(row.site_8024)}</td>
-                  <td className="px-5 py-2.5 text-right text-gray-300">{row.avg_hours_8024 !== null ? `${fmt(row.avg_hours_8024, 1)}h` : '-'}</td>
-                  <td className={`px-5 py-2.5 text-right font-medium ${row.yoy8024 === null ? 'text-gray-500' : row.yoy8024 >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                    {row.yoy8024 !== null ? `${row.yoy8024 > 0 ? '+' : ''}${fmt(row.yoy8024, 1)}%` : '-'}
-                  </td>
-                  <td className={`px-5 py-2.5 text-right font-medium ${row.ratio === null ? 'text-gray-500' : Math.abs(row.ratio - 1) > 0.15 ? 'text-red-400' : 'text-green-400'}`}>
-                    {row.ratio !== null ? `${fmt(row.ratio * 100, 1)}%` : '-'}
-                  </td>
-                  <td className="px-5 py-2.5 text-right text-xs">
-                    {row.months_count < 12 ? <span className="text-yellow-500">{row.months_count}개월</span> : <span className="text-gray-500">12개월</span>}
-                  </td>
+                  {Object.keys(S).map(site => {
+                    const id = site.slice('site_'.length)
+                    const hours = row[`avg_hours_${id}`]
+                    const yoy = row[`yoy${id}`]
+                    return (
+                      <td key={site} className="px-2 py-2.5 text-right align-top sm:px-4">
+                        <div className={site === 'site_8023' ? 'text-blue-300' : 'text-orange-300'}>{fmt(row[site])}</div>
+                        {hours !== null && <div className="mt-1 text-xs text-gray-400">일평균 {fmt(hours, 1)}시간</div>}
+                        {yoy !== null && <div className="text-xs text-gray-400">시간 전년비 {yoy > 0 ? '+' : ''}{fmt(yoy, 1)}%</div>}
+                      </td>
+                    )
+                  })}
+                  {showRatio && (
+                    <td className="px-2 py-2.5 text-right align-top text-gray-300 sm:px-4">
+                      {row.ratio !== null ? `${fmt(row.ratio * 100, 1)}%` : '–'}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -138,7 +142,7 @@ export default function AnnualAnalysis({ data }) {
       </div>
 
       <div className="bg-gray-800 rounded-xl border border-gray-700 p-5">
-        <div className="flex items-center justify-between mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-white">일평균 발전시간 연도별 추이</h2>
           <div className="flex gap-1">
             {['site_8023', 'site_8024'].map(s => (
@@ -193,12 +197,9 @@ export default function AnnualAnalysis({ data }) {
 
       <div className="bg-gray-800 rounded-xl border border-gray-700 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="font-semibold text-white">동일 월 연도별 비교 (노후화 모니터링)</h2>
-            <p className="text-gray-500 text-xs mt-0.5">같은 계절 발전량이 해를 거듭할수록 감소하면 시설 노후화 신호</p>
-          </div>
+          <h2 className="font-semibold text-white">같은 달의 연도별 비교</h2>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {Object.entries(SAME_MONTH_METRICS).map(([key, cfg]) => (
                 <button
                   key={key}
@@ -214,6 +215,7 @@ export default function AnnualAnalysis({ data }) {
               ))}
             </div>
             <select
+              aria-label="연도별 비교 월"
               value={sameMonth}
               onChange={e => setSameMonth(Number(e.target.value))}
               className="bg-gray-700 text-gray-200 rounded-lg px-3 py-2 text-sm border border-gray-600 focus:outline-none"
