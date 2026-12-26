@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from unittest import TestCase
 from unittest.mock import patch
+
 from playwright.sync_api import sync_playwright
 
 from scripts import live_monitor
@@ -38,6 +39,14 @@ class LiveMonitorTest(TestCase):
             clock.now.return_value = latest_sunset
             live_monitor.main()
             browser.assert_not_called()
+
+    def test_night_run_only_accesses_location_secret(self):
+        with patch.dict(live_monitor.os.environ, {"SOLAR_SECRET_PROJECT": "solar-test"}), \
+                patch.object(live_monitor, "datetime") as clock, patch.object(live_monitor, "read_secret") as read:
+            clock.now.return_value = datetime(2026, 12, 21, 23, tzinfo=live_monitor.KST)
+            read.return_value = LOCATIONS
+            live_monitor.main()
+            read.assert_called_once_with("solar-test", "solar-site-locations")
 
     def test_zero_is_a_valid_reading_and_missing_output_is_rejected(self):
         reading = live_monitor.parse_inverter("인버터 1\n\nHPC-050HL-U1-OU\n\n0.0KW\n\nSTOP")

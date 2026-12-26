@@ -42,7 +42,7 @@ finally {
 
 Invoke-Gcloud run jobs deploy $job $projectFlag $regionFlag "--image=$image" `
     "--service-account=$collectorAccount" --cpu=1 --memory=1Gi --tasks=1 --max-retries=0 --task-timeout=100s `
-    '--set-secrets=HES_USERNAME=solar-hes-username:latest,HES_PASSWORD=solar-hes-password:latest,SOLAR_SITE_LOCATIONS=solar-site-locations:latest' --quiet
+    --clear-secrets "--update-env-vars=SOLAR_SECRET_PROJECT=$Project" --quiet
 Invoke-Gcloud run jobs add-iam-policy-binding $job $projectFlag $regionFlag `
     "--member=serviceAccount:$schedulerAccount" --role=roles/run.invoker --quiet
 
@@ -50,7 +50,7 @@ Invoke-Gcloud run jobs add-iam-policy-binding $job $projectFlag $regionFlag `
 # The collector also checks each site's actual sunrise and sunset before opening Chromium.
 $uri = "https://run.googleapis.com/v2/projects/$Project/locations/$Region/jobs/${job}:run"
 $existing = Invoke-Gcloud scheduler jobs list $projectFlag "--location=$Region" '--format=value(name)' |
-    Where-Object { $_.EndsWith("/jobs/$schedule") }
+    Where-Object { $_ -eq $schedule -or $_.EndsWith("/jobs/$schedule") }
 $operation = if ($existing) { 'update' } else { 'create' }
 Invoke-Gcloud scheduler jobs $operation http $schedule $projectFlag "--location=$Region" `
     '--schedule=*/20 5-20 * * *' --time-zone=Asia/Seoul "--uri=$uri" --http-method=POST `

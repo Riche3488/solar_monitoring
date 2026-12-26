@@ -85,8 +85,21 @@ def publish_latest(client, site_id: str, record: dict) -> None:
     write(client.transaction())
 
 
+def read_secret(project: str, secret: str) -> str:
+    from google.cloud import secretmanager
+
+    name = f"projects/{project}/secrets/{secret}/versions/1"
+    with secretmanager.SecretManagerServiceClient(transport="rest") as client:
+        response = client.access_secret_version(name=name, timeout=10, retry=None)
+        return response.payload.data.decode("utf-8")
+
+
 def main() -> None:
-    observers = load_observers(os.environ["SOLAR_SITE_LOCATIONS"])
+    secret_project = os.environ.get("SOLAR_SECRET_PROJECT")
+    coordinates = (
+        read_secret(secret_project, "solar-site-locations") if secret_project else os.environ["SOLAR_SITE_LOCATIONS"]
+    )
+    observers = load_observers(coordinates)
     now = datetime.now(KST)
     windows = {site: daylight_window(observer, now) for site, observer in observers.items()}
     active = [site for site, (start, end, _) in windows.items() if start <= now <= end - MIN_TIME_BEFORE_SUNSET]
@@ -96,6 +109,9 @@ def main() -> None:
 
     from google.cloud import firestore
 
+    if secret_project:
+        os.environ["HES_USERNAME"] = read_secret(secret_project, "solar-hes-username")
+        os.environ["HES_PASSWORD"] = read_secret(secret_project, "solar-hes-password")
     client = firestore.Client()
     failed = []
     with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
